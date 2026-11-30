@@ -1,11 +1,4 @@
--- Лабораторная работа 5. Учёт банковских выписок
--- MySQL 8. Открой файл в MySQL Workbench и выполни его целиком под администратором.
--- Первый запуск создаёт учебную базу bank_statements_lab5 с исходными данными.
-
--- ============================================================
 -- ЧАСТЬ 1. СОЗДАНИЕ БАЗЫ И РАБОТА С ДАННЫМИ
--- ============================================================
-
 -- 1.1. Создание базы
 SET NAMES utf8mb4;
 
@@ -157,12 +150,9 @@ DESCRIBE counterparties;
 DESCRIBE operation_categories;
 DESCRIBE bank_operations;
 
--- ============================================================
--- ЧАСТЬ 2. ЗАПРОСЫ
--- ============================================================
 
+-- ЧАСТЬ 2. ЗАПРОСЫ
 -- 2.1. Неявное соединение (WHERE и ORDER BY)
--- В WHERE указываем, по каким полям связать таблицы и какие строки оставить.
 
 -- Клиенты и их рублёвые счета
 SELECT clients.client_name, bank_accounts.account_number
@@ -232,7 +222,7 @@ FROM bank_operations
 GROUP BY category_code
 HAVING SUM(amount) >= 10000;
 
--- Контрагенты, у которых самая крупная операция составила от 20 000 руб.
+-- Контрагенты у которых самая крупная операция составила от 20 000 руб.
 SELECT counterparty_code, MAX(amount) AS max_amount
 FROM bank_operations
 GROUP BY counterparty_code
@@ -246,7 +236,7 @@ HAVING AVG(amount) >= 10000;
 
 -- 2.5. Подзапросы (IN и ALL)
 
--- IN: контрагенты, у которых есть хотя бы одна операция от 10 000 руб.
+-- IN: контрагенты у которых есть хотя бы одна операция от 10 000 руб.
 SELECT counterparty_name
 FROM counterparties
 WHERE counterparty_code IN (
@@ -255,7 +245,7 @@ WHERE counterparty_code IN (
     WHERE amount >= 10000
 );
 
--- ALL: операции, сумма которых не меньше каждой суммы из подзапроса.
+-- ALL: операции сумма которых не меньше каждой суммы из подзапроса.
 SELECT statement_code, line_number, amount
 FROM bank_operations
 WHERE amount >= ALL (
@@ -270,7 +260,6 @@ SELECT amount,
        IF(amount >= 50000, 'Крупная', 'Обычная') AS operation_size
 FROM bank_operations;
 
--- Для поступления пишем «Приход», для списания — «Расход».
 SELECT amount,
        CASE
            WHEN operation_direction = 'Поступление' THEN 'Приход'
@@ -290,7 +279,7 @@ JOIN counterparties
 SELECT * FROM view_counterparty_operations;
 
 -- 2.8. Временный результат запроса (WITH)
--- В receipts отбираем поступления, затем оставляем операции от 10 000 руб.
+
 WITH receipts AS (
     SELECT operation_date, amount
     FROM bank_operations
@@ -313,17 +302,13 @@ ORDER BY operation_date;
 CREATE INDEX idx_bank_operations_date
     ON bank_operations (operation_date, amount);
 
--- Сравниваем key и Extra. Если key равен NULL, индекс не выбран.
+-- Сравниваем key и Extra. Если key равен NULL индекс не выбран.
 EXPLAIN
 SELECT operation_date, amount
 FROM bank_operations
 WHERE operation_date >= '2026-01-01'
 ORDER BY operation_date;
 
--- Результат проверки на MySQL 8.4:
--- до индекса: key = NULL, в Extra есть Using filesort;
--- после индекса: key = idx_bank_operations_date, в Extra есть Using index.
--- После создания индекса запрос обошёлся без отдельной сортировки.
 
 -- 2.10. Транзакция: меняем сумму операции и остаток вместе
 START TRANSACTION;
@@ -366,9 +351,7 @@ PREPARE operations_from_date FROM
 EXECUTE operations_from_date USING @date_from;
 DEALLOCATE PREPARE operations_from_date;
 
--- ============================================================
 -- ЧАСТЬ 3. ПРОЦЕДУРЫ, ФУНКЦИИ, ТРИГГЕРЫ И КУРСОРЫ
--- ============================================================
 
 -- 3.1. Хранимые процедуры
 -- В эту таблицу записываем статистику операций на дату расчёта.
@@ -382,7 +365,6 @@ CREATE TABLE operation_stats (
     max_amount DECIMAL(12,2)
 ) ENGINE = InnoDB;
 
--- Внутри процедур есть точки с запятой, поэтому завершаем их знаком //.
 DELIMITER //
 
 -- Процедура 1. Показывает статистику по операциям.
@@ -477,7 +459,6 @@ SELECT count_operations_by_direction('Поступление') AS receipt_count,
        total_amount_by_statement('ST000001') AS statement_total;
 
 -- 3.3. Триггеры для подсчёта количества товаров и услуг
--- Товар или услугу привязываем к операции по коду выписки и номеру строки.
 CREATE TABLE payment_items (
     item_id INT AUTO_INCREMENT PRIMARY KEY,
     statement_code CHAR(8) NOT NULL,
@@ -605,7 +586,7 @@ END//
 
 DELIMITER ;
 
--- Проверяем курсоры: в копии один банк, общая сумма операций — 30 000 руб.
+-- Проверяем курсоры: в копии один банк, общая сумма операций 30 000 руб.
 CALL sp_backup_banks();
 SELECT bank_bic, bank_name FROM banks_backup ORDER BY bank_bic;
 CALL sp_calc_total_amount();
