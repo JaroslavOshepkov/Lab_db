@@ -1,0 +1,617 @@
+-- Лабораторная работа 5. Учёт банковских выписок
+-- MySQL 8. Открой файл в MySQL Workbench и выполни его целиком под администратором.
+-- Первый запуск создаёт учебную базу bank_statements_lab5 с исходными данными.
+
+-- ============================================================
+-- ЧАСТЬ 1. СОЗДАНИЕ БАЗЫ И РАБОТА С ДАННЫМИ
+-- ============================================================
+
+-- 1.1. Создание базы
+SET NAMES utf8mb4;
+
+CREATE DATABASE IF NOT EXISTS bank_statements_lab5
+    CHARACTER SET utf8mb4;
+USE bank_statements_lab5;
+
+-- 1.2. Таблицы и связи
+-- Первичный ключ определяет запись. Внешний ключ связывает две таблицы.
+
+-- Клиенты
+CREATE TABLE clients (
+    client_code CHAR(8) PRIMARY KEY,
+    client_name VARCHAR(255) NOT NULL,
+    client_inn VARCHAR(12) NOT NULL
+) ENGINE = InnoDB;
+
+-- Банки
+CREATE TABLE banks (
+    bank_bic CHAR(9) PRIMARY KEY,
+    bank_name VARCHAR(255) NOT NULL
+) ENGINE = InnoDB;
+
+-- Счета клиентов
+CREATE TABLE bank_accounts (
+    account_number CHAR(20) PRIMARY KEY,
+    client_code CHAR(8) NOT NULL,
+    bank_bic CHAR(9) NOT NULL,
+    currency_code CHAR(3),
+    FOREIGN KEY (client_code) REFERENCES clients (client_code),
+    FOREIGN KEY (bank_bic) REFERENCES banks (bank_bic)
+) ENGINE = InnoDB;
+
+-- Выписки по счетам
+CREATE TABLE bank_statements (
+    statement_code CHAR(8) PRIMARY KEY,
+    account_number CHAR(20) NOT NULL,
+    period_start DATE NOT NULL,
+    period_end DATE NOT NULL,
+    opening_balance DECIMAL(12,2) NOT NULL,
+    closing_balance DECIMAL(12,2) NOT NULL,
+    FOREIGN KEY (account_number) REFERENCES bank_accounts (account_number)
+) ENGINE = InnoDB;
+
+-- Контрагенты
+CREATE TABLE counterparties (
+    counterparty_code CHAR(8) PRIMARY KEY,
+    counterparty_inn VARCHAR(12) NOT NULL,
+    counterparty_name VARCHAR(255) NOT NULL
+) ENGINE = InnoDB;
+
+-- Категории операций
+CREATE TABLE operation_categories (
+    category_code CHAR(6) PRIMARY KEY,
+    category_name VARCHAR(150) NOT NULL
+) ENGINE = InnoDB;
+
+-- Операцию определяют код выписки и номер строки.
+CREATE TABLE bank_operations (
+    statement_code CHAR(8) NOT NULL,
+    line_number INT NOT NULL,
+    operation_date DATE NOT NULL,
+    payment_document_no VARCHAR(50) NOT NULL,
+    counterparty_code CHAR(8) NOT NULL,
+    category_code CHAR(6) NOT NULL,
+    operation_direction VARCHAR(20) NOT NULL,
+    amount DECIMAL(12,2) NOT NULL,
+    payment_purpose VARCHAR(255),
+    PRIMARY KEY (statement_code, line_number),
+    FOREIGN KEY (statement_code) REFERENCES bank_statements (statement_code),
+    FOREIGN KEY (counterparty_code) REFERENCES counterparties (counterparty_code),
+    FOREIGN KEY (category_code) REFERENCES operation_categories (category_code)
+) ENGINE = InnoDB;
+
+-- 1.3. Делаем валюту счёта обязательной
+ALTER TABLE bank_accounts
+    MODIFY currency_code CHAR(3) NOT NULL;
+
+-- 1.4. Добавляем учебные данные
+INSERT INTO clients (client_code, client_name, client_inn)
+VALUES ('CL000001', 'Клиент 1', '5900000010');
+
+INSERT INTO banks (bank_bic, bank_name)
+VALUES ('044525225', 'Банк');
+
+INSERT INTO bank_accounts (account_number, client_code, bank_bic, currency_code)
+VALUES ('40702810100000000001', 'CL000001', '044525225', 'RUB');
+
+INSERT INTO bank_statements (
+    statement_code, account_number, period_start, period_end,
+    opening_balance, closing_balance
+)
+VALUES (
+    'ST000001', '40702810100000000001', '2026-06-01', '2026-06-30',
+    100000.00, 100000.00
+);
+
+INSERT INTO counterparties (counterparty_code, counterparty_inn, counterparty_name)
+VALUES ('CP000001', '5900000115', 'Контрагент 1');
+
+INSERT INTO operation_categories (category_code, category_name)
+VALUES ('CAT001', 'Оплата от покупателя');
+
+INSERT INTO bank_operations (
+    statement_code, line_number, operation_date, payment_document_no,
+    counterparty_code, category_code, operation_direction, amount, payment_purpose
+)
+VALUES (
+    'ST000001', 1, '2026-06-03', '101',
+    'CP000001', 'CAT001', 'Поступление', 30000.00, 'Оплата от покупателя'
+);
+
+-- 1.5. Изменяем данные
+-- После поступления 30 000 руб. остаток становится 130 000 руб.
+UPDATE bank_statements
+SET closing_balance = 130000.00
+WHERE statement_code = 'ST000001';
+
+-- Добавляем тестового клиента и меняем его имя.
+INSERT INTO clients (client_code, client_name, client_inn)
+VALUES ('CL999999', 'Тестовый клиент', '5900000999');
+
+UPDATE clients
+SET client_name = 'Клиент изменён'
+WHERE client_code = 'CL999999';
+
+-- 1.6. Удаляем тестового клиента
+DELETE FROM clients
+WHERE client_code = 'CL999999';
+
+-- 1.7. Пользователи и права
+-- Аналитик может просматривать данные.
+CREATE USER IF NOT EXISTS 'analyst'@'localhost'
+    IDENTIFIED BY 'Analyst_2026!';
+GRANT SELECT ON `bank\_statements\_lab5`.* TO 'analyst'@'localhost';
+
+-- Оператор может просматривать, добавлять, менять и удалять записи.
+CREATE USER IF NOT EXISTS 'operator'@'localhost'
+    IDENTIFIED BY 'Operator_2026!';
+GRANT SELECT, INSERT, UPDATE, DELETE
+    ON `bank\_statements\_lab5`.* TO 'operator'@'localhost';
+
+-- 1.8. Смотрим поля, типы данных и ключи основных таблиц
+DESCRIBE clients;
+DESCRIBE banks;
+DESCRIBE bank_accounts;
+DESCRIBE bank_statements;
+DESCRIBE counterparties;
+DESCRIBE operation_categories;
+DESCRIBE bank_operations;
+
+-- ============================================================
+-- ЧАСТЬ 2. ЗАПРОСЫ
+-- ============================================================
+
+-- 2.1. Неявное соединение (WHERE и ORDER BY)
+-- В WHERE указываем, по каким полям связать таблицы и какие строки оставить.
+
+-- Клиенты и их рублёвые счета
+SELECT clients.client_name, bank_accounts.account_number
+FROM clients, bank_accounts
+WHERE clients.client_code = bank_accounts.client_code
+  AND bank_accounts.currency_code = 'RUB'
+ORDER BY clients.client_name;
+
+-- Счета банка с БИК 044525225
+SELECT banks.bank_name, bank_accounts.account_number
+FROM banks, bank_accounts
+WHERE banks.bank_bic = bank_accounts.bank_bic
+  AND banks.bank_bic = '044525225'
+ORDER BY bank_accounts.account_number;
+
+-- Выписки с начала 2026 года и валюта счёта
+SELECT bank_statements.statement_code, bank_accounts.currency_code,
+       bank_statements.period_start
+FROM bank_statements, bank_accounts
+WHERE bank_statements.account_number = bank_accounts.account_number
+  AND bank_statements.period_start >= '2026-01-01'
+ORDER BY bank_statements.period_start;
+
+-- 2.2. Явное соединение (JOIN)
+-- Связь между таблицами записываем после ON.
+
+-- Дата, контрагент и сумма операции
+SELECT bank_operations.operation_date, counterparties.counterparty_name,
+       bank_operations.amount
+FROM bank_operations
+JOIN counterparties
+    ON bank_operations.counterparty_code = counterparties.counterparty_code;
+
+-- Категория и сумма каждого поступления
+SELECT operation_categories.category_name, bank_operations.amount
+FROM bank_operations
+JOIN operation_categories
+    ON bank_operations.category_code = operation_categories.category_code
+WHERE bank_operations.operation_direction = 'Поступление';
+
+-- Номер счёта и сумма операции
+SELECT bank_statements.account_number, bank_operations.amount
+FROM bank_statements
+JOIN bank_operations
+    ON bank_statements.statement_code = bank_operations.statement_code;
+
+-- 2.3. Агрегатные функции
+
+-- Количество операций
+SELECT COUNT(*) AS operation_count
+FROM bank_operations;
+
+-- Общая и средняя суммы операций
+SELECT SUM(amount) AS total_amount, AVG(amount) AS average_amount
+FROM bank_operations;
+
+-- Минимальная и максимальная суммы
+SELECT MIN(amount) AS min_amount, MAX(amount) AS max_amount
+FROM bank_operations;
+
+-- 2.4. Группировка (GROUP BY и HAVING)
+-- GROUP BY собирает строки в группы. HAVING проверяет итог по каждой группе.
+
+-- Категории с общей суммой операций от 10 000 руб.
+SELECT category_code, SUM(amount) AS total_amount
+FROM bank_operations
+GROUP BY category_code
+HAVING SUM(amount) >= 10000;
+
+-- Контрагенты, у которых самая крупная операция составила от 20 000 руб.
+SELECT counterparty_code, MAX(amount) AS max_amount
+FROM bank_operations
+GROUP BY counterparty_code
+HAVING MAX(amount) >= 20000;
+
+-- Выписки со средней суммой операции от 10 000 руб.
+SELECT statement_code, AVG(amount) AS average_amount
+FROM bank_operations
+GROUP BY statement_code
+HAVING AVG(amount) >= 10000;
+
+-- 2.5. Подзапросы (IN и ALL)
+
+-- IN: контрагенты, у которых есть хотя бы одна операция от 10 000 руб.
+SELECT counterparty_name
+FROM counterparties
+WHERE counterparty_code IN (
+    SELECT counterparty_code
+    FROM bank_operations
+    WHERE amount >= 10000
+);
+
+-- ALL: операции, сумма которых не меньше каждой суммы из подзапроса.
+SELECT statement_code, line_number, amount
+FROM bank_operations
+WHERE amount >= ALL (
+    SELECT amount
+    FROM bank_operations
+);
+
+-- 2.6. Условия (IF и CASE)
+
+-- Операцию от 50 000 руб. считаем крупной.
+SELECT amount,
+       IF(amount >= 50000, 'Крупная', 'Обычная') AS operation_size
+FROM bank_operations;
+
+-- Для поступления пишем «Приход», для списания — «Расход».
+SELECT amount,
+       CASE
+           WHEN operation_direction = 'Поступление' THEN 'Приход'
+           WHEN operation_direction = 'Списание' THEN 'Расход'
+           ELSE 'Другое'
+       END AS operation_type
+FROM bank_operations;
+
+-- 2.7. Представление с операциями и контрагентами (CREATE VIEW)
+CREATE VIEW view_counterparty_operations AS
+SELECT bank_operations.operation_date, counterparties.counterparty_name,
+       bank_operations.amount
+FROM bank_operations
+JOIN counterparties
+    ON bank_operations.counterparty_code = counterparties.counterparty_code;
+
+SELECT * FROM view_counterparty_operations;
+
+-- 2.8. Временный результат запроса (WITH)
+-- В receipts отбираем поступления, затем оставляем операции от 10 000 руб.
+WITH receipts AS (
+    SELECT operation_date, amount
+    FROM bank_operations
+    WHERE operation_direction = 'Поступление'
+)
+SELECT operation_date, amount
+FROM receipts
+WHERE amount >= 10000;
+
+-- 2.9. Проверка запроса до и после создания индекса (EXPLAIN)
+
+-- План до создания индекса
+EXPLAIN
+SELECT operation_date, amount
+FROM bank_operations
+WHERE operation_date >= '2026-01-01'
+ORDER BY operation_date;
+
+-- Дата нужна для отбора и сортировки. Сумму запрос тоже может взять из индекса.
+CREATE INDEX idx_bank_operations_date
+    ON bank_operations (operation_date, amount);
+
+-- Сравниваем key и Extra. Если key равен NULL, индекс не выбран.
+EXPLAIN
+SELECT operation_date, amount
+FROM bank_operations
+WHERE operation_date >= '2026-01-01'
+ORDER BY operation_date;
+
+-- Результат проверки на MySQL 8.4:
+-- до индекса: key = NULL, в Extra есть Using filesort;
+-- после индекса: key = idx_bank_operations_date, в Extra есть Using index.
+-- После создания индекса запрос обошёлся без отдельной сортировки.
+
+-- 2.10. Транзакция: меняем сумму операции и остаток вместе
+START TRANSACTION;
+
+UPDATE bank_operations
+SET amount = amount + 5000
+WHERE statement_code = 'ST000001'
+  AND line_number = 1;
+
+UPDATE bank_statements
+SET closing_balance = closing_balance + 5000
+WHERE statement_code = 'ST000001';
+
+-- До отмены: сумма 35 000 руб., остаток 135 000 руб.
+SELECT o.amount, s.closing_balance
+FROM bank_operations AS o
+JOIN bank_statements AS s ON o.statement_code = s.statement_code
+WHERE o.statement_code = 'ST000001'
+  AND o.line_number = 1;
+
+ROLLBACK;
+
+-- После отмены: сумма 30 000 руб., остаток 130 000 руб.
+SELECT o.amount, s.closing_balance
+FROM bank_operations AS o
+JOIN bank_statements AS s ON o.statement_code = s.statement_code
+WHERE o.statement_code = 'ST000001'
+  AND o.line_number = 1;
+
+-- 2.11. Подготовленный запрос (PREPARE, EXECUTE, DEALLOCATE)
+-- Значение @date_from подставляется вместо знака ?.
+SET @date_from = '2026-01-01';
+
+PREPARE operations_from_date FROM
+    'SELECT operation_date, amount
+     FROM bank_operations
+     WHERE operation_date >= ?
+     ORDER BY operation_date';
+
+EXECUTE operations_from_date USING @date_from;
+DEALLOCATE PREPARE operations_from_date;
+
+-- ============================================================
+-- ЧАСТЬ 3. ПРОЦЕДУРЫ, ФУНКЦИИ, ТРИГГЕРЫ И КУРСОРЫ
+-- ============================================================
+
+-- 3.1. Хранимые процедуры
+-- В эту таблицу записываем статистику операций на дату расчёта.
+CREATE TABLE operation_stats (
+    stat_id INT AUTO_INCREMENT PRIMARY KEY,
+    stat_date DATE NOT NULL,
+    operation_count INT NOT NULL,
+    total_amount DECIMAL(20,2),
+    average_amount DECIMAL(12,2),
+    min_amount DECIMAL(12,2),
+    max_amount DECIMAL(12,2)
+) ENGINE = InnoDB;
+
+-- Внутри процедур есть точки с запятой, поэтому завершаем их знаком //.
+DELIMITER //
+
+-- Процедура 1. Показывает статистику по операциям.
+CREATE PROCEDURE show_operation_stats()
+BEGIN
+    SELECT COUNT(*) AS operation_count,
+           SUM(amount) AS total_amount,
+           AVG(amount) AS average_amount,
+           MIN(amount) AS min_amount,
+           MAX(amount) AS max_amount
+    FROM bank_operations;
+END//
+
+-- Процедура 2. Добавляет строку со статистикой и текущей датой.
+CREATE PROCEDURE save_operation_stats()
+BEGIN
+    INSERT INTO operation_stats (
+        stat_date, operation_count, total_amount,
+        average_amount, min_amount, max_amount
+    )
+    SELECT CURDATE(), COUNT(*), SUM(amount), AVG(amount), MIN(amount), MAX(amount)
+    FROM bank_operations;
+END//
+
+-- Процедура 3. Показывает операции выбранного направления.
+CREATE PROCEDURE show_operations_by_direction(IN p_direction VARCHAR(20))
+BEGIN
+    SELECT statement_code, line_number, operation_date, amount
+    FROM bank_operations
+    WHERE operation_direction = p_direction
+    ORDER BY operation_date;
+END//
+
+DELIMITER ;
+
+-- Проверяем процедуры.
+CALL show_operation_stats();
+CALL save_operation_stats();
+SELECT * FROM operation_stats;
+CALL show_operations_by_direction('Поступление');
+
+-- 3.2. Хранимые функции
+DELIMITER //
+
+-- Функция 1. Считает операции выбранного направления.
+CREATE FUNCTION count_operations_by_direction(p_direction VARCHAR(20))
+RETURNS INT
+READS SQL DATA
+BEGIN
+    DECLARE v_count INT;
+
+    SELECT COUNT(*) INTO v_count
+    FROM bank_operations
+    WHERE operation_direction = p_direction;
+
+    RETURN v_count;
+END//
+
+-- Функция 2. Считает операции с суммой от заданного значения.
+CREATE FUNCTION count_operations_from_amount(p_min_amount DECIMAL(12,2))
+RETURNS INT
+READS SQL DATA
+BEGIN
+    DECLARE v_count INT;
+
+    SELECT COUNT(*) INTO v_count
+    FROM bank_operations
+    WHERE amount >= p_min_amount;
+
+    RETURN v_count;
+END//
+
+-- Функция 3. Возвращает общую сумму операций по коду выписки.
+CREATE FUNCTION total_amount_by_statement(p_statement_code CHAR(8))
+RETURNS DECIMAL(20,2)
+READS SQL DATA
+BEGIN
+    DECLARE v_total DECIMAL(20,2);
+
+    SELECT COALESCE(SUM(amount), 0) INTO v_total
+    FROM bank_operations
+    WHERE statement_code = p_statement_code;
+
+    RETURN v_total;
+END//
+
+DELIMITER ;
+
+-- Проверяем функции.
+SELECT count_operations_by_direction('Поступление') AS receipt_count,
+       count_operations_from_amount(10000) AS operations_from_10000,
+       total_amount_by_statement('ST000001') AS statement_total;
+
+-- 3.3. Триггеры для подсчёта количества товаров и услуг
+-- Товар или услугу привязываем к операции по коду выписки и номеру строки.
+CREATE TABLE payment_items (
+    item_id INT AUTO_INCREMENT PRIMARY KEY,
+    statement_code CHAR(8) NOT NULL,
+    line_number INT NOT NULL,
+    item_name VARCHAR(100) NOT NULL,
+    item_type ENUM('Товар', 'Услуга') NOT NULL,
+    quantity INT NOT NULL CHECK (quantity > 0),
+    FOREIGN KEY (statement_code, line_number)
+        REFERENCES bank_operations (statement_code, line_number)
+) ENGINE = InnoDB;
+
+-- Для каждого вида позиции храним общее количество.
+CREATE TABLE item_totals (
+    item_type ENUM('Товар', 'Услуга') PRIMARY KEY,
+    total_quantity INT NOT NULL DEFAULT 0
+) ENGINE = InnoDB;
+
+INSERT INTO item_totals (item_type, total_quantity)
+VALUES ('Товар', 0), ('Услуга', 0);
+
+DELIMITER //
+
+-- Триггер 1. При добавлении позиции прибавляет её количество.
+CREATE TRIGGER trg_item_add
+AFTER INSERT ON payment_items
+FOR EACH ROW
+BEGIN
+    UPDATE item_totals
+    SET total_quantity = total_quantity + NEW.quantity
+    WHERE item_type = NEW.item_type;
+END//
+
+-- Триггер 2. При удалении позиции вычитает её количество.
+CREATE TRIGGER trg_item_del
+AFTER DELETE ON payment_items
+FOR EACH ROW
+BEGIN
+    UPDATE item_totals
+    SET total_quantity = total_quantity - OLD.quantity
+    WHERE item_type = OLD.item_type;
+END//
+
+DELIMITER ;
+
+-- Проверяем триггеры на одной позиции.
+START TRANSACTION;
+
+INSERT INTO payment_items (statement_code, line_number, item_name, item_type, quantity)
+VALUES ('ST000001', 1, 'Канцтовары', 'Товар', 3);
+SET @test_item_id = LAST_INSERT_ID();
+
+-- После добавления: 3 товара, 0 услуг.
+SELECT item_type, total_quantity FROM item_totals ORDER BY item_type;
+
+DELETE FROM payment_items
+WHERE item_id = @test_item_id;
+
+-- После удаления: 0 товаров, 0 услуг.
+SELECT item_type, total_quantity FROM item_totals ORDER BY item_type;
+
+ROLLBACK;
+
+-- 3.4. Курсоры
+-- Сюда сохраняем копию справочника банков.
+CREATE TABLE banks_backup (
+    bank_bic CHAR(9) PRIMARY KEY,
+    bank_name VARCHAR(255) NOT NULL
+) ENGINE = InnoDB;
+
+DELIMITER //
+
+-- Курсор 1. Переносит банки в резервную таблицу по одной строке.
+CREATE PROCEDURE sp_backup_banks()
+BEGIN
+    DECLARE done INT DEFAULT 0;
+    DECLARE v_bic CHAR(9);
+    DECLARE v_name VARCHAR(255);
+    DECLARE cur_banks CURSOR FOR
+        SELECT bank_bic, bank_name
+        FROM banks;
+    DECLARE CONTINUE HANDLER FOR NOT FOUND SET done = 1;
+
+    -- Перед копированием очищаем таблицу с предыдущей копией.
+    TRUNCATE TABLE banks_backup;
+    OPEN cur_banks;
+
+    read_loop: LOOP
+        FETCH cur_banks INTO v_bic, v_name;
+        IF done = 1 THEN
+            LEAVE read_loop;
+        END IF;
+
+        INSERT INTO banks_backup (bank_bic, bank_name)
+        VALUES (v_bic, v_name);
+    END LOOP;
+
+    CLOSE cur_banks;
+END//
+
+-- Курсор 2. Читает суммы операций по одной и складывает их.
+CREATE PROCEDURE sp_calc_total_amount()
+BEGIN
+    DECLARE done INT DEFAULT 0;
+    DECLARE v_amount DECIMAL(12,2);
+    DECLARE v_total DECIMAL(20,2) DEFAULT 0;
+    DECLARE cur_amounts CURSOR FOR
+        SELECT amount
+        FROM bank_operations;
+    DECLARE CONTINUE HANDLER FOR NOT FOUND SET done = 1;
+
+    OPEN cur_amounts;
+
+    read_loop: LOOP
+        FETCH cur_amounts INTO v_amount;
+        IF done = 1 THEN
+            LEAVE read_loop;
+        END IF;
+
+        SET v_total = v_total + v_amount;
+    END LOOP;
+
+    CLOSE cur_amounts;
+    SELECT v_total AS total_amount;
+END//
+
+DELIMITER ;
+
+-- Проверяем курсоры: в копии один банк, общая сумма операций — 30 000 руб.
+CALL sp_backup_banks();
+SELECT bank_bic, bank_name FROM banks_backup ORDER BY bank_bic;
+CALL sp_calc_total_amount();
+
+-- Поля и типы дополнительных таблиц
+DESCRIBE operation_stats;
+DESCRIBE payment_items;
+DESCRIBE item_totals;
+DESCRIBE banks_backup;
